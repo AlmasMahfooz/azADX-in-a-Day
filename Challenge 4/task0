@@ -1,1 +1,97 @@
+logsRaw
+|where Level =='Warning'
+| take 100
 
+
+
+
+logsRaw
+|summarize clevel=count()  by Level
+|as T001
+|extend TotalSum = toscalar(T001 | summarize sum(clevel))
+|extend p=round((todouble(clevel) / TotalSum) * 100, 0)
+|render piechart 
+
+
+
+logsRaw
+| summarize LogCount = count() by bin(Timestamp, 2s)
+| render timechart
+
+
+logsRaw
+| summarize LogCount = count() by Timestamp = bin(Timestamp, 2s)
+| render timechart
+
+
+
+.create function 
+with (docstring = 'my first function', folder='fun')
+ManiputatelogsRaw()
+{logsRaw
+| where Component in (
+  'INGESTOR_EXECUTER', 
+  'INGESTOR_GATEWAY', 
+  'INTEGRATIONDATABASE',
+  'INTEGRATIONSERVICEFLOWS', 
+  'INTEGRATIONSERVICETRACE', 
+  'DOWNLOADER')}
+
+
+  .create table ingestionLogs (
+  Timestamp: datetime, 
+  Source: string,
+  Node: string, 
+  Level: string, 
+  Component: string, 
+  ClientRequestId: string, 
+  Message: string, 
+  Properties: dynamic)
+
+ingestionLogs
+| take 10
+
+.alter table ingestionLogs 
+    policy update 
+    ```
+    [ {
+        "IsEnabled": true,
+          "Source": "logsRaw", 
+          "Query": "ManiputatelogsRaw()", 
+          "IsTransactional": true, 
+          "PropagateIngestionProperties": false}
+      ]
+      ```
+
+  //.show operations <operationId>
+
+  ingestionLogs
+| count
+
+
+.ingest inline into table logsRaw <|
+2026-11-25T10:01:42Z,IngestionService,Node-01,Information,INGESTOR_GATEWAY,req-1016,Blob queued for ingestion,"{""blobSizeBytes"":1048576,""format"":""csv"",""table"":""SalesData""}"
+2026-11-25T10:01:49Z,IngestionService,Node-02,Information,INGESTOR_EXECUTER,req-1017,Batch ingestion completed successfully,"{""rowsIngested"":5420,""durationMs"":830,""extentId"":""ext-9012""}"
+2026-11-25T10:01:55Z,DataConnector,Node-03,Warning,DOWNLOADER,req-1018,Retry triggered during blob download,"{""attempt"":2,""statusCode"":429,""latencyMs"":1240}"
+
+
+ingestionLogs
+
+
+logsRaw
+| where Component == "INGESTOR_EXECUTER"
+| extend fileFormat = tostring(Properties.format), rowCount = toint(Properties.rowCount)
+| project-reorder Timestamp, fileFormat, rowCount
+| where rowCount >0
+|distinct fileFormat
+|count
+
+
+
+.alter table ingestionLogs policy retention 
+```
+{ 
+    "SoftDeletePeriod": "30:12:00:00",
+    "Recoverability": "Enabled"
+}
+```
